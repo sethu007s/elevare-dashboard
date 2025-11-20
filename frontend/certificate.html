@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Download Certificate</title>
+    <link rel="stylesheet" href="bootstrap.min.css">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5">
+    <h3>Download Certificate</h3>
+
+    <input id="certNo" class="form-control mb-3" placeholder="Enter Certificate Number">
+
+    <a id="downloadBtn" class="btn btn-primary w-100" target="_blank">Download PDF</a>
+</div>
+
+<script>
+document.getElementById("downloadBtn").onclick = function() {
+    let cert = document.getElementById("certNo").value;
+    this.href = "http://localhost:5000/certificate/" + cert;
+};
+</script>
+
+</body>
+</html>

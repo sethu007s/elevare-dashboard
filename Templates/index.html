@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Elevare V1.0</title>
+    <style>
+        body { font-family: Arial; }
+        #topBar { background:#333; color:white; padding:5px; display:flex; align-items:center; }
+        #topBar img { height:30px; margin-right:10px; }
+        #canvas { border:1px solid #000; margin-top:10px; cursor:pointer; }
+    </style>
+</head>
+<body>
+<div id="topBar">
+    <img src="https://i.imgur.com/qzQ0DPe.png">
+    <span>Elevare V1.0</span>
+</div>
+
+<!-- Login Form -->
+<div id="loginDiv">
+    <h3>Login</h3>
+    <form id="loginForm">
+        Username: <input name="username"><br>
+        Password: <input name="password" type="password"><br>
+        Role: <select name="role"><option>Admin</option><option>User</option></select><br>
+        <button type="submit">Login</button>
+    </form>
+    <div id="loginStatus"></div>
+</div>
+
+<!-- Canvas -->
+<div id="canvasDiv" style="display:none;">
+    <canvas id="canvas" width="1000" height="600"></canvas>
+    <button onclick="refreshCanvas()">Refresh Canvas</button>
+</div>
+
+<script>
+let canvasTasks=[], canvasDeps=[], draggingTask=null, offsetX=0, offsetY=0;
+let hierarchyBoxes=[];
+
+document.getElementById('loginForm').onsubmit = e=>{
+    e.preventDefault();
+    let form = new FormData(e.target);
+    fetch('/login',{method:'POST',body:form})
+    .then(r=>r.json()).then(d=>{
+        if(d.status=='ok'){
+            document.getElementById('loginDiv').style.display='none';
+            document.getElementById('canvasDiv').style.display='block';
+            refreshCanvas();
+        } else document.getElementById('loginStatus').innerText='Login Failed';
+    });
+};
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const GRID_SIZE = 20;
+
+canvas.addEventListener('mousedown', e=>{
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    for(let t of canvasTasks){
+        if(mouseX>=t.x && mouseX<=t.x+120 && mouseY>=t.y && mouseY<=t.y+40){
+            draggingTask = t; offsetX = mouseX-t.x; offsetY = mouseY-t.y; break;
+        }
+    }
+});
+
+canvas.addEventListener('mousemove', e=>{
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    // Hover highlight for hierarchy
+    let hovered=false;
+    hierarchyBoxes.forEach(box=>{
+        if(mouseX>=box.x && mouseX<=box.x+box.width && mouseY>=box.y && mouseY<=box.y+box.height){
+            box.hover=true; hovered=true;
+        } else box.hover=false;
+    });
+
+    if(draggingTask){
+        let newX = mouseX-offsetX;
+        let newY = mouseY-offsetY;
+        draggingTask.x = Math.round(newX/GRID_SIZE)*GRID_SIZE;
+        draggingTask.y = Math.round(newY/GRID_SIZE)*GRID_SIZE;
+    }
+
+    if(draggingTask || hovered) drawCanvas(canvasTasks,canvasDeps);
+});
+
+canvas.addEventListener('mouseup', e=>{
+    if(draggingTask){
+        fetch('/update_task_position',{
+            method:'POST',
+            headers:{'Content-Type':'application/x-www-form-urlencoded'},
+            body:new URLSearchParams({task_id:draggingTask.id,x:draggingTask.x,y:draggingTask.y})
+        });
+        draggingTask=null;
+    }
+});
+
+function refreshCanvas(){
+    fetch('/get_canvas_data').then(r=>r.json()).then(d=>{
+        canvasTasks=d.tasks; canvasDeps=d.dependencies;
+        drawCanvas(canvasTasks,canvasDeps);
+    });
+}
+
+// Draw arrow helper
+function drawArrow(ctx,fromx,fromy,tox,toy){
+    const headlen=10; const angle=Math.atan2(toy-fromy,tox-fromx);
+    ctx.beginPath(); ctx.moveTo(fromx,fromy); ctx.lineTo(tox,toy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tox,toy);
+    ctx.lineTo(tox-headlen*Math.cos(angle-Math.PI/6),toy-headlen*Math.sin(angle-Math.PI/6));
+    ctx.lineTo(tox-headlen*Math.cos(angle+Math.PI/6),toy-headlen*Math.sin(angle+Math.PI/6));
+    ctx.lineTo(tox,toy); ctx.fill();
+}
+
+// Draw canvas with hierarchy, tasks, dependencies, highlights
+function drawCanvas(tasks,deps){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    hierarchyBoxes=[];
+
+    // Hierarchy mapping
+    let hierarchy={};
+    tasks.forEach(t=>{
+        if(!hierarchy[t.epps_name]) hierarchy[t.epps_name]={};
+        if(!hierarchy[t.epps_name][t.project_name]) hierarchy[t.epps_name][t.project_name]={};
+        if(!hierarchy[t.epps_name][t.project_name][t.wbs_name]) hierarchy[t.epps_name][t.project_name][t.wbs_name]=[];
+        hierarchy[t.epps_name][t.project_name][t.wbs_name].push(t);
+    });
+
+    let colors={epps:'rgba(200,150,255,0.1)',project:'rgba(150,200,255,0.1)',wbs:'rgba(200,200,200,0.05)'};
+
+    for(let epps in hierarchy){
+        let eMinX=Infinity,eMinY=Infinity,eMaxX=-Infinity,eMaxY=-Infinity;
+        for(let proj in hierarchy[epps]){
+            let pMinX=Infinity,pMinY=Infinity,pMaxX=-Infinity,pMaxY=-Infinity;
+            for(let wbs in hierarchy[epps][proj]){
+                let wbsTasks=hierarchy[epps][proj][wbs];
+                let wMinX=Math.min(...wbsTasks.map(t=>t.x)), wMinY=Math.min(...wbsTasks.map(t=>t.y));
+                let wMaxX=Math.max(...wbsTasks.map(t=>t.x+120)), wMaxY=Math.max(...wbsTasks.map(t=>t.y+40));
+                hierarchyBoxes.push({type:'WBS',name:wbs,x:wMinX-5,y:wMinY-5,width:wMaxX-wMinX+10,height:wMaxY-wMinY+10,hover:false});
+                ctx.fillStyle=colors.wbs; ctx.strokeStyle='rgba(0,0,0,0.2)';
+                ctx.fillRect(wMinX-5,wMinY-5,wMaxX-wMinX+10,wMaxY-wMinY+10);
+                ctx.strokeRect(wMinX-5,wMinY-5,wMaxX-wMinX+10,wMaxY-wMinY+10);
+                ctx.fillStyle='#000'; ctx.fillText(wbs,wMinX,wMinY-10);
+                pMinX=Math.min(pMinX,wMinX-10); pMinY=Math.min(pMinY,wMinY-10);
+                pMaxX=Math.max(pMaxX,wMaxX+10); pMaxY=Math.max(pMaxY,wMaxY+10);
+            }
+            hierarchyBoxes.push({type:'Project',name:proj,x:pMinX,y:pMinY,width:pMaxX-pMinX,height:pMaxY-pMinY,hover:false});
+            ctx.fillStyle=colors.project; ctx.fillRect(pMinX,pMinY,pMaxX-pMinX,pMaxY-pMinY);
+            ctx.strokeStyle='rgba(0,0,0,0.3)'; ctx.strokeRect(pMinX,pMinY,pMaxX-pMinX,pMaxY-pMinY);
+            ctx.fillStyle='#000'; ctx.fillText(proj,pMinX,pMinY-5);
+            eMinX=Math.min(eMinX,pMinX-5); eMinY=Math.min(eMinY,pMinY-5);
+            eMaxX=Math.max(eMaxX,pMaxX+5); eMaxY=Math.max(eMaxY,pMaxY+5);
+        }
+        hierarchyBoxes.push({type:'EPPS',name:epps,x:eMinX,y:eMinY,width:eMaxX-eMinX,height:eMaxY-eMinY,hover:false});
+        ctx.fillStyle=colors.epps; ctx.fillRect(eMinX,eMinY,eMaxX-eMinX,eMaxY-eMinY);
+        ctx.strokeStyle='rgba(100,0,200,0.3)'; ctx.strokeRect(eMinX,eMinY,eMaxX-eMinX,eMaxY-eMinY);
+        ctx.fillStyle='#000'; ctx.fillText(epps,eMinX,eMinY-5);
+    }
+
+    // Highlight hovered boxes
+    hierarchyBoxes.forEach(box=>{
+        if(box.hover){ ctx.strokeStyle='orange'; ctx.lineWidth=2; ctx.strokeRect(box.x,box.y,box.width,box.height); ctx.lineWidth=1;}
+    });
+
+    // Draw tasks
+    tasks.forEach(t=>{
+        ctx.fillStyle=t.color; ctx.fillRect(t.x,t.y,120,40);
+        ctx.strokeStyle='#000'; ctx.strokeRect(t.x,t.y,120,40);
+        ctx.fillStyle='#000'; ctx.fillText(t.name,t.x+5,t.y+25);
+    });
+
+    // Draw dependencies
+    deps.forEach(d=>{
+        let from=tasks.find(t=>t.id==d.from_task);
+        let to=tasks.find(t=>t.id==d.to_task);
+        if(from && to){ ctx.strokeStyle=from.color; ctx.fillStyle=from.color; drawArrow(ctx,from.x+60,from.y+40,to.x+60,to.y);}
+    });
+}
+</script>
+</body>
+</html>

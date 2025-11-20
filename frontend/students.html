@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Students</title>
+    <link rel="stylesheet" href="bootstrap.min.css">
+    <script src="app.js"></script>
+</head>
+<body class="bg-light">
+
+<div class="container mt-4">
+    <h3>Student Management</h3>
+
+    <div class="card p-3 mt-3">
+        <h5>Add Student</h5>
+        <input id="sname" class="form-control mb-2" placeholder="Student Name">
+        <input id="semail" class="form-control mb-2" placeholder="Email">
+        <input id="sphone" class="form-control mb-2" placeholder="Phone">
+
+        <button class="btn btn-primary" onclick="addStudent()">Add Student</button>
+    </div>
+
+    <hr>
+
+    <h5>All Students</h5>
+    <table class="table table-bordered" id="studentTable">
+        <thead>
+            <tr>
+                <th>ID</th><th>Name</th><th>Email</th><th>Phone</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+</div>
+
+<script>
+loadStudents();
+</script>
+
+</body>
+</html>

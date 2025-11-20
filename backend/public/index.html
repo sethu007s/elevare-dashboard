@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dashboard | Elevare Academy</title>
+    <link rel="stylesheet" href="index.css" />
+  </head>
+  <body>
+    <!-- Navbar -->
+    <header class="navbar">
+      <div class="navbar-left">
+        <img src="logo.png" alt="Elevare Academy Logo" class="logo" />
+        <h1 class="title">Elevare Academy Dashboard</h1>
+      </div>
+      <div class="navbar-right">
+        <button class="logout-btn">Logout</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="dashboard-container">
+      <section class="card">
+        <h2>Students</h2>
+        <p>Total Enrolled: <span id="students-count">125</span></p>
+      </section>
+
+      <section class="card">
+        <h2>Courses</h2>
+        <p>Active Courses: <span id="courses-count">8</span></p>
+      </section>
+
+      <section class="card">
+        <h2>Revenue</h2>
+        <p>₹ <span id="revenue-amount">2,40,000</span></p>
+      </section>
+
+      <section class="card">
+        <h2>Upcoming Sessions</h2>
+        <ul id="sessions-list">
+          <li>Primavera P6 – 10 Nov, 6 PM</li>
+          <li>Power BI – 12 Nov, 7 PM</li>
+        </ul>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer>
+      <p>© 2025 Elevare Academy — <em>Where Growth Meets Possibility</em></p>
+    </footer>
+
+    <script>
+      // Example: dynamic fetch from backend
+      fetch("/api/hello")
+        .then((res) => res.json())
+        .then((data) => console.log(data.message))
+        .catch((err) => console.error(err));
+    </script>
+  </body>
+</html>

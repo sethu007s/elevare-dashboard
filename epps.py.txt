@@ -1,0 +1,555 @@
+# epps_gui.py
+# EPPS - Elevare Project Planning System (desktop)
+# Requirements: Python 3.8+, tkinter, matplotlib (for graphs), sqlite3 (stdlib)
+# Run: python epps_gui.py
+
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog, filedialog
+from datetime import datetime, timedelta
+from collections import defaultdict
+import sqlite3
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+import os
+
+# ---------- Config ----------
+DB_FILE = "epps.sqlite"
+
+# ---------- Project in-memory model ----------
+project = {
+    "id": "",
+    "name": "",
+    "wbs": [],         # list of {"code":"1.1", "name":"Site Works", "parent":""}
+    "resources": [],   # list of {"id":1,"name":"Crew A","rate":100.0}
+    "activities": [],  # list of activity dicts
+    "start_date": datetime.today(),
+    "finish_date": None
+}
+calendar = {"working_days":[0,1,2,3,4], "holidays": []}
+
+# ---------- DB initialization ----------
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT, start_date TEXT, end_date TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS wbs (
+                    project_id TEXT, code TEXT, name TEXT, parent TEXT,
+                    PRIMARY KEY(project_id, code),
+                    FOREIGN KEY(project_id) REFERENCES projects(id))''')
+    c.execute('''CREATE TABLE IF NOT EXISTS resources (
+                    project_id TEXT, id INTEGER, name TEXT, rate REAL,
+                    PRIMARY KEY(project_id,id),
+                    FOREIGN KEY(project_id) REFERENCES projects(id))''')
+    c.execute('''CREATE TABLE IF NOT EXISTS activities (
+                    project_id TEXT, id INTEGER, name TEXT, wbs TEXT, duration INTEGER,
+                    start TEXT, finish TEXT, actual_start TEXT, actual_finish TEXT, progress REAL,
+                    resource_ids TEXT, predecessors TEXT, cost REAL, float INTEGER,
+                    PV REAL, EV REAL, AC REAL, CPI REAL, SPI REAL,
+                    PRIMARY KEY(project_id,id),
+                    FOREIGN KEY(project_id) REFERENCES projects(id))''')
+    conn.commit(); conn.close()
+
+init_db()
+
+# ---------- helpers ----------
+def parse_date(s):
+    try:
+        return datetime.strptime(s, "%Y-%m-%d")
+    except:
+        return None
+
+def format_date(d):
+    return d.strftime("%Y-%m-%d") if isinstance(d, datetime) else (d or "")
+
+def add_working_days(start_date_str, duration_days):
+    d = parse_date(start_date_str)
+    if not d:
+        return None
+    added = 0
+    while added < duration_days:
+        if d.weekday() in calendar["working_days"] and d.strftime("%Y-%m-%d") not in calendar["holidays"]:
+            added += 1
+        d += timedelta(days=1)
+    return d - timedelta(days=1)
+
+def calculate_activity_cost(act):
+    total = 0.0
+    for rid in act.get("resource_ids", []):
+        r = next((res for res in project["resources"] if res["id"]==rid), None)
+        if r:
+            total += r["rate"] * float(act.get("duration", 0))
+    return total
+
+# ---------- EVM calculations ----------
+def calculate_earned_value_metrics():
+    today = datetime.today()
+    for act in project["activities"]:
+        start_p = parse_date(act.get("start",""))
+        finish_p = parse_date(act.get("finish",""))
+        # PV
+        if not start_p or not finish_p:
+            act["PV"] = 0.0
+        else:
+            if today >= finish_p:
+                act["PV"] = act.get("cost",0.0)
+            elif today <= start_p:
+                act["PV"] = 0.0
+            else:
+                total_days = (finish_p - start_p).days + 1
+                elapsed = (today - start_p).days
+                act["PV"] = act.get("cost",0.0) * (elapsed / total_days)
+        # EV (by progress)
+        act["EV"] = act.get("cost",0.0) * (act.get("progress",0.0)/100.0)
+        # AC: naive (progress proportion) — replace with actual cost tracking if available
+        act["AC"] = act.get("cost",0.0) * (act.get("progress",0.0)/100.0)
+        act["CPI"] = (act["EV"] / act["AC"]) if act["AC"] else 0.0
+        act["SPI"] = (act["EV"] / act["PV"]) if act["PV"] else 0.0
+
+def recalc_all():
+    for a in project["activities"]:
+        a["cost"] = calculate_activity_cost(a)
+    calculate_earned_value_metrics()
+
+# ---------- UI refresh ----------
+def refresh_wbs_list():
+    wbs_listbox.delete(0, tk.END)
+    for w in project["wbs"]:
+        label = f"{w['code']} - {w['name']}" + (f" (parent {w['parent']})" if w.get("parent") else "")
+        wbs_listbox.insert(tk.END, label)
+
+def refresh_resources():
+    resource_listbox.delete(0, tk.END)
+    for r in project["resources"]:
+        resource_listbox.insert(tk.END, f"{r['id']}: {r['name']} (Rate:{r['rate']})")
+
+def refresh_activity_tree():
+    recalc_all()
+    for row in activity_tree.get_children():
+        activity_tree.delete(row)
+    finishes = [parse_date(a["finish"]) for a in project["activities"] if parse_date(a.get("finish",""))]
+    max_finish = max(finishes) if finishes else datetime.today()
+    for a in project["activities"]:
+        finish = parse_date(a.get("finish",""))
+        a["float"] = (max_finish - finish).days if finish else 0
+        resnames = ", ".join([next((r["name"] for r in project["resources"] if r["id"]==rid), str(rid)) for rid in a.get("resource_ids",[])])
+        vals = (a["id"], a["name"], a.get("wbs",""), a.get("start",""), a.get("finish",""),
+                a.get("actual_start",""), a.get("actual_finish",""),
+                a.get("duration",0), resnames, round(a.get("cost",0.0),2), a.get("float",0),
+                round(a.get("PV",0.0),2), round(a.get("EV",0.0),2), round(a.get("AC",0.0),2),
+                round(a.get("CPI",0.0),2), round(a.get("SPI",0.0),2), round(a.get("progress",0.0),2))
+        rid = activity_tree.insert("", "end", values=vals)
+        if a.get("float",0) == 0:
+            activity_tree.item(rid, tags=("critical",))
+    activity_tree.tag_configure("critical", background="#d9534f", foreground="white", font=("Arial",9,"bold"))
+    update_project_dates()
+
+def update_project_dates():
+    if project["activities"]:
+        starts = [parse_date(a["start"]) for a in project["activities"] if parse_date(a.get("start",""))]
+        finishes = [parse_date(a["finish"]) for a in project["activities"] if parse_date(a.get("finish",""))]
+        if starts and finishes:
+            project["start_date"] = min(starts)
+            project["finish_date"] = max(finishes)
+            start_var.set(project["start_date"].strftime("%Y-%m-%d"))
+            finish_var.set(project["finish_date"].strftime("%Y-%m-%d"))
+    else:
+        finish_var.set("")
+
+# ---------- WBS functions ----------
+def add_wbs():
+    code = wbs_code_entry.get().strip()
+    name = wbs_name_entry.get().strip()
+    parent = wbs_parent_entry.get().strip()
+    if not code or not name:
+        messagebox.showerror("Error", "Enter WBS code and name.")
+        return
+    if any(w["code"]==code for w in project["wbs"]):
+        messagebox.showerror("Error", "WBS code already exists.")
+        return
+    project["wbs"].append({"code":code,"name":name,"parent":parent})
+    refresh_wbs_list()
+    wbs_code_entry.delete(0,"end"); wbs_name_entry.delete(0,"end"); wbs_parent_entry.delete(0,"end")
+
+def remove_wbs():
+    sel = wbs_listbox.curselection()
+    if not sel:
+        return
+    idx = sel[0]
+    code = project["wbs"][idx]["code"]
+    # ensure no activities use this WBS
+    if any(a.get("wbs","")==code for a in project["activities"]):
+        messagebox.showerror("Error","Cannot remove WBS that has activities assigned.")
+        return
+    del project["wbs"][idx]
+    refresh_wbs_list()
+
+# ---------- Resource functions ----------
+def add_resource_ui():
+    try:
+        rid = int(res_id_entry.get())
+        name = res_name_entry.get().strip()
+        rate = float(res_rate_entry.get())
+    except:
+        messagebox.showerror("Error","Invalid resource inputs (ID integer, rate numeric).")
+        return
+    if any(r["id"]==rid for r in project["resources"]):
+        messagebox.showerror("Error","Resource ID already exists.")
+        return
+    project["resources"].append({"id":rid,"name":name,"rate":rate})
+    refresh_resources()
+    res_id_entry.delete(0,"end"); res_name_entry.delete(0,"end"); res_rate_entry.delete(0,"end")
+
+def remove_resource_ui():
+    sel = resource_listbox.curselection()
+    if not sel: return
+    idx = sel[0]
+    rid = project["resources"][idx]["id"]
+    if any(rid in a.get("resource_ids",[]) for a in project["activities"]):
+        messagebox.showerror("Error","Cannot remove resource assigned to activities.")
+        return
+    del project["resources"][idx]
+    refresh_resources()
+
+# ---------- Activity functions ----------
+def add_activity_ui():
+    name = activity_name_entry.get().strip()
+    wbs = activity_wbs_combo.get().strip()
+    duration_s = activity_duration_entry.get().strip()
+    res_s = activity_resource_entry.get().strip()
+    pred_s = activity_pred_entry.get().strip()
+    actual_start = activity_actual_start_entry.get().strip()
+    actual_finish = activity_actual_finish_entry.get().strip()
+    progress_s = activity_progress_entry.get().strip()
+    if not name or not duration_s or not res_s:
+        messagebox.showerror("Error","Enter Name, Duration and Resource IDs.")
+        return
+    try:
+        duration = int(duration_s)
+        resource_ids = [int(x.strip()) for x in res_s.split(",") if x.strip()]
+        predecessors = [int(x.strip()) for x in pred_s.split(",") if x.strip()] if pred_s else []
+        progress = float(progress_s) if progress_s else 0.0
+    except:
+        messagebox.showerror("Error","Numeric fields invalid.")
+        return
+    # planned start: if predecessors exist, after their finishes; else project start (from start_var)
+    if predecessors:
+        pred_finishes = []
+        for pid in predecessors:
+            p = next((a for a in project["activities"] if a["id"]==pid), None)
+            if p and parse_date(p.get("finish","")):
+                pred_finishes.append(parse_date(p["finish"]))
+        planned_start = max(pred_finishes) + timedelta(days=1) if pred_finishes else (parse_date(start_var.get()) or datetime.today())
+    else:
+        planned_start = parse_date(start_var.get()) or datetime.today()
+    planned_finish_dt = add_working_days(planned_start.strftime("%Y-%m-%d"), duration)
+    planned_start_str = planned_start.strftime("%Y-%m-%d")
+    planned_finish_str = planned_finish_dt.strftime("%Y-%m-%d") if planned_finish_dt else ""
+    act_id = (max([a["id"] for a in project["activities"]], default=0) + 1)
+    act = {
+        "id": act_id, "name": name, "wbs": wbs, "duration": duration,
+        "start": planned_start_str, "finish": planned_finish_str,
+        "actual_start": actual_start, "actual_finish": actual_finish,
+        "progress": progress, "resource_ids": resource_ids, "predecessors": predecessors,
+        "cost": 0.0, "float": 0, "PV":0.0,"EV":0.0,"AC":0.0,"CPI":0.0,"SPI":0.0
+    }
+    act["cost"] = calculate_activity_cost(act)
+    project["activities"].append(act)
+    refresh_activity_tree()
+    # clear inputs
+    activity_name_entry.delete(0,"end"); activity_wbs_combo.set(''); activity_duration_entry.delete(0,"end")
+    activity_resource_entry.delete(0,"end"); activity_pred_entry.delete(0,"end")
+    activity_actual_start_entry.delete(0,"end"); activity_actual_finish_entry.delete(0,"end")
+    activity_progress_entry.delete(0,"end")
+
+def remove_activity_ui():
+    sel = activity_tree.selection()
+    if not sel: return
+    row = sel[0]
+    vals = activity_tree.item(row,"values")
+    aid = int(vals[0])
+    i = next((idx for idx,a in enumerate(project["activities"]) if a["id"]==aid), None)
+    if i is not None:
+        del project["activities"][i]
+        refresh_activity_tree()
+
+# ---------- Edit Activity dialog (double-click) ----------
+def on_activity_double_click(event):
+    sel = activity_tree.selection()
+    if not sel: return
+    vals = activity_tree.item(sel[0],"values")
+    aid = int(vals[0])
+    act = next((a for a in project["activities"] if a["id"]==aid), None)
+    if not act: return
+    # open modal
+    dlg = tk.Toplevel(root)
+    dlg.title(f"Edit Activity {aid}")
+    dlg.geometry("520x360")
+    dlg.transient(root)
+    dlg.grab_set()
+    # fields
+    tk.Label(dlg, text="Name").grid(row=0,column=0,padx=6,pady=6,sticky="e")
+    name_e = tk.Entry(dlg, width=40); name_e.grid(row=0,column=1,padx=6,pady=6); name_e.insert(0, act["name"])
+    tk.Label(dlg, text="WBS").grid(row=1,column=0,padx=6,pady=6,sticky="e")
+    wbs_e = ttk.Combobox(dlg, values=[w["code"] for w in project["wbs"]], width=12); wbs_e.grid(row=1,column=1,padx=6,pady=6,sticky="w"); wbs_e.set(act.get("wbs",""))
+    tk.Label(dlg, text="Duration (days)").grid(row=2,column=0,padx=6,pady=6,sticky="e")
+    dur_e = tk.Entry(dlg, width=10); dur_e.grid(row=2,column=1,padx=6,pady=6,sticky="w"); dur_e.insert(0,str(act.get("duration","")))
+    tk.Label(dlg, text="Resource IDs (csv)").grid(row=3,column=0,padx=6,pady=6,sticky="e")
+    res_e = tk.Entry(dlg, width=30); res_e.grid(row=3,column=1,padx=6,pady=6); res_e.insert(0, ",".join(map(str, act.get("resource_ids",[]))))
+    tk.Label(dlg, text="Predecessors (csv)").grid(row=4,column=0,padx=6,pady=6,sticky="e")
+    pred_e = tk.Entry(dlg, width=30); pred_e.grid(row=4,column=1,padx=6,pady=6); pred_e.insert(0, ",".join(map(str, act.get("predecessors",[]))))
+    tk.Label(dlg, text="Planned Start (YYYY-MM-DD)").grid(row=5,column=0,padx=6,pady=6,sticky="e")
+    ps_e = tk.Entry(dlg, width=15); ps_e.grid(row=5,column=1,padx=6,pady=6,sticky="w"); ps_e.insert(0, act.get("start",""))
+    tk.Label(dlg, text="Planned Finish (YYYY-MM-DD)").grid(row=6,column=0,padx=6,pady=6,sticky="e")
+    pf_e = tk.Entry(dlg, width=15); pf_e.grid(row=6,column=1,padx=6,pady=6,sticky="w"); pf_e.insert(0, act.get("finish",""))
+    tk.Label(dlg, text="Actual Start").grid(row=7,column=0,padx=6,pady=6,sticky="e")
+    as_e = tk.Entry(dlg, width=15); as_e.grid(row=7,column=1,padx=6,pady=6,sticky="w"); as_e.insert(0, act.get("actual_start",""))
+    tk.Label(dlg, text="Actual Finish").grid(row=8,column=0,padx=6,pady=6,sticky="e")
+    af_e = tk.Entry(dlg, width=15); af_e.grid(row=8,column=1,padx=6,pady=6,sticky="w"); af_e.insert(0, act.get("actual_finish",""))
+    tk.Label(dlg, text="Progress %").grid(row=9,column=0,padx=6,pady=6,sticky="e")
+    pr_e = tk.Entry(dlg, width=8); pr_e.grid(row=9,column=1,padx=6,pady=6,sticky="w"); pr_e.insert(0,str(act.get("progress",0.0)))
+
+    def save_and_close():
+        try:
+            act["name"] = name_e.get().strip()
+            act["wbs"] = wbs_e.get().strip()
+            act["duration"] = int(dur_e.get().strip())
+            act["resource_ids"] = [int(x.strip()) for x in res_e.get().split(",") if x.strip()]
+            act["predecessors"] = [int(x.strip()) for x in pred_e.get().split(",") if x.strip()]
+            # planned dates
+            if parse_date(ps_e.get().strip()):
+                act["start"] = ps_e.get().strip()
+            if parse_date(pf_e.get().strip()):
+                act["finish"] = pf_e.get().strip()
+            act["actual_start"] = as_e.get().strip()
+            act["actual_finish"] = af_e.get().strip()
+            act["progress"] = float(pr_e.get().strip() or 0.0)
+            # recalc cost
+            act["cost"] = calculate_activity_cost(act)
+            recalc_all()
+            refresh_activity_tree()
+            dlg.destroy()
+        except Exception as ex:
+            messagebox.showerror("Error","Invalid values: " + str(ex))
+
+    tk.Button(dlg, text="Save", command=save_and_close, bg="#2ecc71", fg="white").grid(row=10,column=0,padx=6,pady=10)
+    tk.Button(dlg, text="Cancel", command=dlg.destroy, bg="#c0392b", fg="white").grid(row=10,column=1,padx=6,pady=10)
+
+# ---------- Graphing ----------
+def show_resource_histogram():
+    if not project["resources"] or not project["activities"]:
+        messagebox.showinfo("Info","Add resources & activities first.")
+        return
+    usage = defaultdict(lambda: defaultdict(float))
+    for a in project["activities"]:
+        s = parse_date(a.get("start","")); f = parse_date(a.get("finish",""))
+        if not s or not f: continue
+        days = (f - s).days + 1
+        for rid in a.get("resource_ids",[]):
+            for i in range(days):
+                d = s + timedelta(days=i)
+                if d.weekday() in calendar["working_days"] and d.strftime("%Y-%m-%d") not in calendar["holidays"]:
+                    usage[rid][d] += 1
+    fig, ax = plt.subplots(figsize=(12,6))
+    for rid, daymap in usage.items():
+        dates = sorted(daymap.keys())
+        vals = [daymap[d] for d in dates]
+        name = next((r["name"] for r in project["resources"] if r["id"]==rid), str(rid))
+        ax.plot(dates, vals, marker="o", label=name)
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d"))
+    plt.xticks(rotation=45)
+    ax.set_xlabel("Date"); ax.set_ylabel("Units")
+    ax.set_title("Resource Usage Over Time")
+    ax.legend()
+    plt.tight_layout()
+    plt.show()
+
+def show_s_curve():
+    if not project["activities"]: messagebox.showinfo("Info","Add activities first."); return
+    days_set = set()
+    for a in project["activities"]:
+        s = parse_date(a.get("start","")); f = parse_date(a.get("finish",""))
+        if not s or not f: continue
+        for i in range((f - s).days + 1):
+            d = s + timedelta(days=i)
+            if d.weekday() in calendar["working_days"] and d.strftime("%Y-%m-%d") not in calendar["holidays"]:
+                days_set.add(d)
+    days = sorted(days_set)
+    pv_daily=[]; ev_daily=[]; ac_daily=[]
+    for day in days:
+        pv=ev=ac=0.0
+        for a in project["activities"]:
+            s = parse_date(a.get("start","")); f = parse_date(a.get("finish",""))
+            if not s or not f: continue
+            if s <= day <= f:
+                planned_days = (f - s).days + 1
+                per_day = a.get("cost",0.0) / planned_days if planned_days else 0.0
+                pv += per_day
+                ev += (a.get("cost",0.0) * (a.get("progress",0.0)/100.0)) / planned_days
+                ac += (a.get("cost",0.0) * (a.get("progress",0.0)/100.0)) / planned_days
+        pv_daily.append(pv); ev_daily.append(ev); ac_daily.append(ac)
+    pv_cum = [sum(pv_daily[:i+1]) for i in range(len(pv_daily))]
+    ev_cum = [sum(ev_daily[:i+1]) for i in range(len(ev_daily))]
+    ac_cum = [sum(ac_daily[:i+1]) for i in range(len(ac_daily))]
+    fig, ax = plt.subplots(figsize=(12,6))
+    ax.plot(days, pv_cum, label="PV"); ax.plot(days, ev_cum, label="EV"); ax.plot(days, ac_cum, label="AC")
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d")); plt.xticks(rotation=45)
+    ax.set_xlabel("Date"); ax.set_ylabel("Cumulative Cost"); ax.set_title("S-Curve (PV / EV / AC)")
+    ax.legend(); plt.tight_layout(); plt.show()
+
+# ---------- Save / Load project ----------
+def save_project():
+    pid = proj_id_entry.get().strip()
+    pname = proj_name_entry.get().strip()
+    start = start_var.get().strip()
+    end = finish_var.get().strip()
+    if not pid or not pname:
+        messagebox.showerror("Error","Enter Project ID & Name"); return
+    project["id"]=pid; project["name"]=pname
+    conn = sqlite3.connect(DB_FILE); c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO projects (id,name,start_date,end_date) VALUES (?,?,?,?)",(pid,pname,start,end))
+    c.execute("DELETE FROM wbs WHERE project_id=?", (pid,)); c.execute("DELETE FROM resources WHERE project_id=?", (pid,)); c.execute("DELETE FROM activities WHERE project_id=?", (pid,))
+    for w in project["wbs"]:
+        c.execute("INSERT INTO wbs (project_id,code,name,parent) VALUES (?,?,?,?)",(pid,w["code"],w["name"], w.get("parent","")))
+    for r in project["resources"]:
+        c.execute("INSERT INTO resources (project_id,id,name,rate) VALUES (?,?,?,?)", (pid, r["id"], r["name"], r["rate"]))
+    for a in project["activities"]:
+        c.execute("""INSERT INTO activities (project_id,id,name,wbs,duration,start,finish,actual_start,actual_finish,progress,resource_ids,predecessors,cost,float,PV,EV,AC,CPI,SPI)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (pid,a["id"],a["name"],a.get("wbs",""),a.get("duration",0),a.get("start",""),a.get("finish",""),
+                   a.get("actual_start",""), a.get("actual_finish",""), a.get("progress",0.0),
+                   ",".join(map(str,a.get("resource_ids",[]))),
+                   ",".join(map(str,a.get("predecessors",[]))),
+                   a.get("cost",0.0), a.get("float",0), a.get("PV",0.0), a.get("EV",0.0), a.get("AC",0.0), a.get("CPI",0.0), a.get("SPI",0.0)))
+    conn.commit(); conn.close()
+    messagebox.showinfo("Saved", f"Project {pid} saved to {DB_FILE}")
+
+def load_project():
+    pid = simpledialog.askstring("Load Project","Enter Project ID to load:")
+    if not pid: return
+    conn = sqlite3.connect(DB_FILE); c = conn.cursor()
+    c.execute("SELECT name,start_date,end_date FROM projects WHERE id=?", (pid,))
+    proj = c.fetchone()
+    if not proj:
+        messagebox.showerror("Error","Project not found"); conn.close(); return
+    project["id"]=pid; project["name"]=proj[0]; project["start_date"]=parse_date(proj[1]) or datetime.today(); project["finish_date"]=parse_date(proj[2]) if proj[2] else None
+    proj_id_entry.delete(0,"end"); proj_id_entry.insert(0,pid); proj_name_entry.delete(0,"end"); proj_name_entry.insert(0,proj[0])
+    start_var.set(proj[1] or ""); finish_var.set(proj[2] or "")
+    # load wbs
+    project["wbs"].clear(); wbs_listbox.delete(0,"end")
+    c.execute("SELECT code,name,parent FROM wbs WHERE project_id=? ORDER BY code", (pid,))
+    for code,name,parent in c.fetchall():
+        project["wbs"].append({"code":code,"name":name,"parent":parent})
+    refresh_wbs_list()
+    # load resources
+    project["resources"].clear(); resource_listbox.delete(0,"end")
+    c.execute("SELECT id,name,rate FROM resources WHERE project_id=? ORDER BY id", (pid,))
+    for rid,name,rate in c.fetchall():
+        project["resources"].append({"id":rid,"name":name,"rate":rate})
+    refresh_resources()
+    # load activities
+    project["activities"].clear()
+    c.execute("""SELECT id,name,wbs,duration,start,finish,actual_start,actual_finish,progress,resource_ids,predecessors,cost,float,PV,EV,AC,CPI,SPI
+                 FROM activities WHERE project_id=? ORDER BY id""", (pid,))
+    for row in c.fetchall():
+        aid,name,wbs,duration,start,finish,actual_start,actual_finish,progress,resource_ids,predecessors,cost,flt,PV,EV,AC,CPI,SPI = row
+        act = {"id":aid,"name":name,"wbs":wbs,"duration":duration,"start":start,"finish":finish,
+               "actual_start":actual_start or "","actual_finish":actual_finish or "","progress":progress or 0.0,
+               "resource_ids":[int(x) for x in resource_ids.split(",")] if resource_ids else [], "predecessors":[int(x) for x in predecessors.split(",")] if predecessors else [],
+               "cost":cost or 0.0,"float":flt or 0,"PV":PV or 0.0,"EV":EV or 0.0,"AC":AC or 0.0,"CPI":CPI or 0.0,"SPI":SPI or 0.0}
+        project["activities"].append(act)
+    conn.close()
+    refresh_activity_tree()
+    messagebox.showinfo("Loaded", f"Project {pid} loaded")
+
+# ---------- Build UI ----------
+root = tk.Tk()
+root.title("EPPS - Elevare Project Planning System (Desktop)")
+root.geometry("1250x860")
+
+# Project frame
+proj_frame = tk.LabelFrame(root, text="Project Info", padx=6, pady=6)
+proj_frame.pack(fill="x", padx=8, pady=6)
+tk.Label(proj_frame, text="Project ID").grid(row=0,column=0,padx=4,pady=4)
+proj_id_entry = tk.Entry(proj_frame, width=12); proj_id_entry.grid(row=0,column=1,padx=4,pady=4)
+tk.Label(proj_frame, text="Project Name").grid(row=0,column=2,padx=4,pady=4)
+proj_name_entry = tk.Entry(proj_frame, width=36); proj_name_entry.grid(row=0,column=3,padx=4,pady=4)
+tk.Label(proj_frame, text="Start Date (YYYY-MM-DD)").grid(row=0,column=4,padx=4,pady=4)
+start_var = tk.StringVar(value=project["start_date"].strftime("%Y-%m-%d"))
+tk.Entry(proj_frame, textvariable=start_var, width=14).grid(row=0,column=5,padx=4,pady=4)
+tk.Label(proj_frame, text="Finish Date").grid(row=0,column=6,padx=4,pady=4)
+finish_var = tk.StringVar(value=""); tk.Entry(proj_frame, textvariable=finish_var, width=14, state="readonly").grid(row=0,column=7,padx=4,pady=4)
+
+# WBS frame
+wbs_frame = tk.LabelFrame(root, text="WBS", padx=6, pady=6)
+wbs_frame.pack(fill="x", padx=8, pady=6)
+tk.Label(wbs_frame, text="Code").grid(row=0,column=0,padx=4,pady=4)
+wbs_code_entry = tk.Entry(wbs_frame, width=10); wbs_code_entry.grid(row=0,column=1,padx=4,pady=4)
+tk.Label(wbs_frame, text="Name").grid(row=0,column=2,padx=4,pady=4)
+wbs_name_entry = tk.Entry(wbs_frame, width=30); wbs_name_entry.grid(row=0,column=3,padx=4,pady=4)
+tk.Label(wbs_frame, text="Parent (code)").grid(row=0,column=4,padx=4,pady=4)
+wbs_parent_entry = tk.Entry(wbs_frame, width=12); wbs_parent_entry.grid(row=0,column=5,padx=4,pady=4)
+tk.Button(wbs_frame, text="Add WBS", command=add_wbs, bg="#3498db", fg="white").grid(row=0,column=6,padx=6)
+tk.Button(wbs_frame, text="Remove WBS", command=remove_wbs, bg="#c0392b", fg="white").grid(row=0,column=7,padx=6)
+wbs_listbox = tk.Listbox(wbs_frame, height=4); wbs_listbox.grid(row=1,column=0,columnspan=8, sticky="we", padx=4, pady=6)
+
+# Resource frame
+res_frame = tk.LabelFrame(root, text="Resources", padx=6, pady=6)
+res_frame.pack(fill="x", padx=8, pady=6)
+tk.Label(res_frame, text="ID").grid(row=0,column=0,padx=4,pady=4)
+res_id_entry = tk.Entry(res_frame, width=6); res_id_entry.grid(row=0,column=1,padx=4,pady=4)
+tk.Label(res_frame, text="Name").grid(row=0,column=2,padx=4,pady=4)
+res_name_entry = tk.Entry(res_frame, width=28); res_name_entry.grid(row=0,column=3,padx=4,pady=4)
+tk.Label(res_frame, text="Rate").grid(row=0,column=4,padx=4,pady=4)
+res_rate_entry = tk.Entry(res_frame, width=12); res_rate_entry.grid(row=0,column=5,padx=4,pady=4)
+tk.Button(res_frame, text="Add Resource", command=add_resource_ui, bg="#2ecc71", fg="white").grid(row=0,column=6,padx=6)
+tk.Button(res_frame, text="Remove Resource", command=remove_resource_ui, bg="#e74c3c", fg="white").grid(row=0,column=7,padx=6)
+resource_listbox = tk.Listbox(res_frame, height=4); resource_listbox.grid(row=1,column=0,columnspan=8, sticky="we", padx=4, pady=6)
+
+# Activity frame
+act_frame = tk.LabelFrame(root, text="Activities", padx=6, pady=6)
+act_frame.pack(fill="both", expand=True, padx=8, pady=6)
+tk.Label(act_frame, text="Name").grid(row=0,column=0,padx=4,pady=4)
+activity_name_entry = tk.Entry(act_frame, width=20); activity_name_entry.grid(row=0,column=1,padx=4,pady=4)
+tk.Label(act_frame, text="WBS").grid(row=0,column=2,padx=4,pady=4)
+activity_wbs_combo = ttk.Combobox(act_frame, values=[w["code"] for w in project["wbs"]], width=10); activity_wbs_combo.grid(row=0,column=3,padx=4,pady=4)
+tk.Label(act_frame, text="Duration").grid(row=0,column=4,padx=4,pady=4)
+activity_duration_entry = tk.Entry(act_frame, width=8); activity_duration_entry.grid(row=0,column=5,padx=4,pady=4)
+tk.Label(act_frame, text="Resource IDs").grid(row=0,column=6,padx=4,pady=4)
+activity_resource_entry = tk.Entry(act_frame, width=18); activity_resource_entry.grid(row=0,column=7,padx=4,pady=4)
+tk.Label(act_frame, text="Predecessor IDs").grid(row=0,column=8,padx=4,pady=4)
+activity_pred_entry = tk.Entry(act_frame, width=14); activity_pred_entry.grid(row=0,column=9,padx=4,pady=4)
+
+tk.Label(act_frame, text="Actual Start").grid(row=1,column=0,padx=4,pady=4)
+activity_actual_start_entry = tk.Entry(act_frame, width=14); activity_actual_start_entry.grid(row=1,column=1,padx=4,pady=4)
+tk.Label(act_frame, text="Actual Finish").grid(row=1,column=2,padx=4,pady=4)
+activity_actual_finish_entry = tk.Entry(act_frame, width=14); activity_actual_finish_entry.grid(row=1,column=3,padx=4,pady=4)
+tk.Label(act_frame, text="Progress %").grid(row=1,column=4,padx=4,pady=4)
+activity_progress_entry = tk.Entry(act_frame, width=8); activity_progress_entry.grid(row=1,column=5,padx=4,pady=4)
+
+tk.Button(act_frame, text="Add Activity", command=add_activity_ui, bg="#3498db", fg="white").grid(row=0,column=10,padx=6)
+tk.Button(act_frame, text="Remove Activity", command=remove_activity_ui, bg="#e74c3c", fg="white").grid(row=1,column=10,padx=6)
+
+columns = ("ID","Name","WBS","Start","Finish","Actual Start","Actual Finish","Duration","Resources","Cost","Float","PV","EV","AC","CPI","SPI","Progress")
+activity_tree = ttk.Treeview(act_frame, columns=columns, show="headings", height=14)
+for col in columns:
+    activity_tree.heading(col, text=col)
+    activity_tree.column(col, width=100, anchor="center")
+activity_tree.grid(row=2, column=0, columnspan=17, sticky="nsew", padx=6, pady=6)
+
+activity_tree.bind("<Double-1>", on_activity_double_click)
+
+# controls
+controls = tk.Frame(root); controls.pack(fill="x", padx=8, pady=6)
+tk.Button(controls, text="Resource Histogram", command=show_resource_histogram, bg="#f39c12", fg="white", width=18).pack(side="left", padx=6)
+tk.Button(controls, text="S-Curve (PV/EV/AC)", command=show_s_curve, bg="#8e44ad", fg="white", width=18).pack(side="left", padx=6)
+tk.Button(controls, text="Save Project", command=save_project, bg="#2ecc71", fg="white", width=12).pack(side="right", padx=6)
+tk.Button(controls, text="Load Project", command=load_project, bg="#3498db", fg="white", width=12).pack(side="right", padx=6)
+
+# layout stretch
+act_frame.rowconfigure(2, weight=1)
+act_frame.columnconfigure(16, weight=1)
+
+# start
+refresh_wbs_list(); refresh_resources(); refresh_activity_tree()
+root.mainloop()

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Courses</title>
+    <link rel="stylesheet" href="bootstrap.min.css">
+    <script src="app.js"></script>
+</head>
+<body class="bg-light">
+
+<div class="container mt-4">
+    <h3>Course Management</h3>
+
+    <div class="card p-3 mt-3">
+        <h5>Add New Course</h5>
+        <input id="title" class="form-control mb-2" placeholder="Course Title">
+        <input id="desc" class="form-control mb-2" placeholder="Description">
+        <input id="duration" class="form-control mb-2" placeholder="Duration">
+        <input id="fee" class="form-control mb-2" placeholder="Fee">
+
+        <button class="btn btn-primary" onclick="addCourse()">Add Course</button>
+    </div>
+
+    <hr>
+
+    <h5>All Courses</h5>
+    <table class="table table-bordered" id="courseTable">
+        <thead>
+            <tr>
+                <th>ID</th><th>Title</th><th>Duration</th><th>Fee</th><th>Action</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+</div>
+
+<script>
+loadCourses();
+</script>
+
+</body>
+</html>

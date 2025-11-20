@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Remove default padding from MUI */
+body {
+  margin: 0;
+  background-color: #f5f6fa;
+}

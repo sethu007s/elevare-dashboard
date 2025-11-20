@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Verify Certificate</title>
+    <link rel="stylesheet" href="bootstrap.min.css">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5">
+    <h3>Verify Certificate</h3>
+
+    <input id="verifyNo" class="form-control mb-3" placeholder="Certificate Number">
+    <button class="btn btn-warning w-100" onclick="verifyCert()">Verify</button>
+
+    <div id="result" class="mt-4"></div>
+</div>
+
+<script>
+function verifyCert() {
+    let cert = document.getElementById("verifyNo").value;
+
+    fetch("http://localhost:5000/verify/" + cert)
+    .then(res => res.json())
+    .then(data => {
+        if (!data.valid) {
+            document.getElementById("result").innerHTML =
+                `<div class="alert alert-danger">Invalid Certificate</div>`;
+        } else {
+            document.getElementById("result").innerHTML =
+                `<div class="alert alert-success">
+                    <b>Valid Certificate</b><br>
+                    Student: ${data.student}<br>
+                    Course: ${data.course}<br>
+                    Enrolled On: ${data.enrollment_date}
+                </div>`;
+        }
+    });
+}
+</script>
+
+</body>
+</html>

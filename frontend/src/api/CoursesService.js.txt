@@ -1,0 +1,51 @@
+// src/api/CoursesService.js
+import axios from "./axiosClient.js";
+
+const CoursesService = {
+  getAllCourses: async () => {
+    try {
+      const res = await axios.get("/courses");
+      return res.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+
+  getCourseById: async (id) => {
+    try {
+      const res = await axios.get(`/courses/${id}`);
+      return res.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+
+  createCourse: async (courseData) => {
+    try {
+      const res = await axios.post("/courses", courseData);
+      return res.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+
+  updateCourse: async (id, courseData) => {
+    try {
+      const res = await axios.put(`/courses/${id}`, courseData);
+      return res.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+
+  deleteCourse: async (id) => {
+    try {
+      const res = await axios.delete(`/courses/${id}`);
+      return res.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+};
+
+export default CoursesService;

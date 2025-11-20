@@ -1,0 +1,4 @@
+body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; margin:0; }
+input, select, button { padding:8px; margin:6px 6px 6px 0; }
+button { cursor: pointer; }
+nav a { margin-right: 12px; }

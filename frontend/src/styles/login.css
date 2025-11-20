@@ -1,0 +1,20 @@
+.login-wrapper {
+  width: 100%;
+  max-width: 420px;
+  margin: 70px auto;
+  padding: 35px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+}
+
+.login-wrapper h2 {
+  text-align: center;
+  margin-bottom: 20px;
+  color: #1e40af;
+}
+
+.login-wrapper button {
+  width: 100%;
+  margin-top: 10px;
+}

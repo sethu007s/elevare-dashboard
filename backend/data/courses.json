@@ -1,0 +1,4 @@
+[
+  { "id": 1, "title": "Primavera P6", "duration": "20h", "fee": 10000 },
+  { "id": 2, "title": "Power BI for Construction", "duration": "18h", "fee": 9000 }
+]

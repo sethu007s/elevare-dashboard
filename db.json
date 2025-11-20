@@ -1,0 +1,8 @@
+{
+  "kpi": {
+    "plannedCost": 100000,
+    "actualCost": 95000,
+    "spi": 0.95,
+    "cpi": 1.05
+  }
+}

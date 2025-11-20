@@ -1,0 +1,13 @@
+.app-container {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.main-content {
+  flex: 1;
+  margin-left: 220px; /* space for sidebar */
+  margin-top: 60px; /* navbar space */
+  padding: 20px;
+  overflow-y: auto;
+}
